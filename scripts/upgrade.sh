@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tokenwar upgrade — bump the token-saving tools to their latest versions.
 #
-# Plugins (context-mode, claude-mem, caveman) → `claude plugin update <slug> --scope <scope>`.
+# Plugins (context-mode, claude-mem, caveman, ponytail) → `claude plugin update <slug> --scope <scope>`.
 # RTK (path-installed dev build)              → `cargo install --path <repo> --force`.
 # pxpipe                                      → `npm install -g pxpipe-proxy@<pinned>`.
 #
@@ -21,6 +21,7 @@ set -uo pipefail
 readonly SLUG_CTX="context-mode@context-mode"
 readonly SLUG_MEM="claude-mem@thedotmack"
 readonly SLUG_CAVE="caveman@caveman"
+readonly SLUG_PONY="ponytail@ponytail"
 
 readonly CLAUDE_BIN="claude"
 readonly CARGO_BIN="cargo"
@@ -70,20 +71,20 @@ tty_readable() { { : <"$TTY_DEVICE"; } 2>/dev/null; }
 # Reads the cache; with --all or no cache, returns every managed updater.
 tools_needing_update() {
     if $force_all || [[ ! -f "$UPGRADE_CACHE_FILE" ]]; then
-        echo "ctx mem cave rtk pxpipe"; return
+        echo "ctx mem cave pony rtk pxpipe"; return
     fi
     CACHE="$UPGRADE_CACHE_FILE" TW_STATE="$STATE_UPDATE" node --input-type=module -e '
         import { readFileSync } from "node:fs";
-        let d; try { d = JSON.parse(readFileSync(process.env.CACHE, "utf8")); } catch { console.log("ctx mem cave rtk pxpipe"); process.exit(0); }
+        let d; try { d = JSON.parse(readFileSync(process.env.CACHE, "utf8")); } catch { console.log("ctx mem cave pony rtk pxpipe"); process.exit(0); }
         const t = d.tools || {};
         const want = process.env.TW_STATE;
-        const map = { "context-mode": "ctx", "claude-mem": "mem", "caveman": "cave", "rtk": "rtk", "pxpipe": "pxpipe" };
+        const map = { "context-mode": "ctx", "claude-mem": "mem", "caveman": "cave", "ponytail": "pony", "rtk": "rtk", "pxpipe": "pxpipe" };
         const out = [];
         for (const [name, key] of Object.entries(map)) {
             if (t[name] && t[name].state === want) out.push(key);
         }
         console.log(out.join(" "));
-    ' 2>/dev/null || echo "ctx mem cave rtk pxpipe"
+    ' 2>/dev/null || echo "ctx mem cave pony rtk pxpipe"
 }
 
 # Look up a plugin's install scope (user|local|project|managed) from
@@ -183,6 +184,7 @@ for key in "${needing[@]}"; do
         ctx)  printf "  %s\n" "context-mode" ;;
         mem)  printf "  %s\n" "claude-mem" ;;
         cave) printf "  %s\n" "caveman" ;;
+        pony) printf "  %s\n" "ponytail" ;;
         rtk)  printf "  %s\n" "rtk" ;;
         pxpipe) printf "  %s\n" "pxpipe" ;;
     esac
@@ -216,6 +218,7 @@ for key in "${needing[@]}"; do
         ctx)  upgrade_plugin "$SLUG_CTX"  || rc=1 ;;
         mem)  upgrade_plugin "$SLUG_MEM"  || rc=1 ;;
         cave) upgrade_plugin "$SLUG_CAVE" || rc=1 ;;
+        pony) upgrade_plugin "$SLUG_PONY" || rc=1 ;;
         rtk)  upgrade_rtk                 || rc=1 ;;
         pxpipe) upgrade_pxpipe            || rc=1 ;;
     esac

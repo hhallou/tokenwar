@@ -20,10 +20,12 @@ readonly CACHE_TTL_SECONDS=86400  # 24h
 readonly SLUG_CTX="context-mode@context-mode"
 readonly SLUG_MEM="claude-mem@thedotmack"
 readonly SLUG_CAVE="caveman@caveman"
+readonly SLUG_PONY="ponytail@ponytail"
 
 readonly MARKETPLACE_CTX="context-mode"
 readonly MARKETPLACE_MEM="thedotmack"
 readonly MARKETPLACE_CAVE="caveman"
+readonly MARKETPLACE_PONY="ponytail"
 
 readonly MARKETPLACE_ROOT="${HOME}/.claude/plugins/marketplaces"
 readonly MARKETPLACE_MANIFEST_REL=".claude-plugin/marketplace.json"
@@ -79,6 +81,7 @@ readonly REFRESHABLE_MARKETPLACES=(
     "$MARKETPLACE_CTX"
     "$MARKETPLACE_MEM"
     "$MARKETPLACE_CAVE"
+    "$MARKETPLACE_PONY"
 )
 refresh_marketplaces() {
     local mp dir rc=0
@@ -219,6 +222,7 @@ if $force_refresh || ! cache_is_fresh; then
     ctx_installed=$(installed_plugin_version "$SLUG_CTX")
     mem_installed=$(installed_plugin_version "$SLUG_MEM")
     cave_installed=$(installed_plugin_version "$SLUG_CAVE")
+    pony_installed=$(installed_plugin_version "$SLUG_PONY")
     rtk_installed=$(rtk_installed_version)
     pxpipe_installed=$(pxpipe_installed_version)
 
@@ -242,12 +246,14 @@ if $force_refresh || ! cache_is_fresh; then
     ctx_latest=$(marketplace_version "$MARKETPLACE_CTX" "context-mode")
     mem_latest=$(marketplace_version "$MARKETPLACE_MEM" "claude-mem")
     cave_latest=$(marketplace_version "$MARKETPLACE_CAVE" "caveman")
+    pony_latest=$(marketplace_version "$MARKETPLACE_PONY" "ponytail")
     rtk_latest=$(rtk_latest_version)
     pxpipe_latest="$PXPIPE_NPM_VERSION"
 
     ctx_state=$(classify "$ctx_installed" "$ctx_latest")
     mem_state=$(classify "$mem_installed" "$mem_latest")
     cave_state=$(classify "$cave_installed" "$cave_latest")
+    pony_state=$(classify "$pony_installed" "$pony_latest")
     rtk_state=$(classify "$rtk_installed" "$rtk_latest")
     pxpipe_state=$(classify "$pxpipe_installed" "$pxpipe_latest")
     codex_state=$(classify "$codex_installed" "$codex_latest")
@@ -262,6 +268,7 @@ if $force_refresh || ! cache_is_fresh; then
     CTX_I="$ctx_installed" CTX_L="$ctx_latest" CTX_S="$ctx_state" \
     MEM_I="$mem_installed" MEM_L="$mem_latest" MEM_S="$mem_state" \
     CAVE_I="$cave_installed" CAVE_L="$cave_latest" CAVE_S="$cave_state" \
+    PONY_I="$pony_installed" PONY_L="$pony_latest" PONY_S="$pony_state" \
     RTK_I="$rtk_installed" RTK_L="$rtk_latest" RTK_S="$rtk_state" \
     PXPIPE_I="$pxpipe_installed" PXPIPE_L="$pxpipe_latest" PXPIPE_S="$pxpipe_state" \
     CODEX_I="$codex_installed" CODEX_L="$codex_latest" CODEX_S="$codex_state" \
@@ -278,6 +285,7 @@ if $force_refresh || ! cache_is_fresh; then
                 'context-mode': { installed: e.CTX_I, latest: e.CTX_L, state: e.CTX_S, slug: '$SLUG_CTX' },
                 'claude-mem':   { installed: e.MEM_I, latest: e.MEM_L, state: e.MEM_S, slug: '$SLUG_MEM' },
                 'caveman':      { installed: e.CAVE_I, latest: e.CAVE_L, state: e.CAVE_S, slug: '$SLUG_CAVE' },
+                'ponytail':     { installed: e.PONY_I, latest: e.PONY_L, state: e.PONY_S, slug: '$SLUG_PONY' },
                 'rtk':          { installed: e.RTK_I, latest: e.RTK_L, state: e.RTK_S, slug: 'cargo:rtk' },
                 'pxpipe':       { installed: e.PXPIPE_I, latest: e.PXPIPE_L, state: e.PXPIPE_S, slug: 'npm:pxpipe-proxy' }
             },
