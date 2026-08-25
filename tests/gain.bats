@@ -148,3 +148,52 @@ EOF
     run bash "$SCRIPT"
     [[ "$output" != *"Monthly value"* ]]
 }
+
+@test "gain --json with CTX_STATS_JSON absent reports context-mode N/A and valid tools" {
+    mock_rtk
+    unset CTX_STATS_JSON
+    run bash "$SCRIPT" --json
+    [ "$status" -eq 0 ]
+    # valid JSON
+    echo "$output" | node -e 'JSON.parse(require("fs").readFileSync(0,"utf8"))'
+    # context-mode N/A when absent
+    echo "$output" | grep -q '"context-mode"'
+    echo "$output" | grep -q '"saved": "N/A"'
+    # tools object present
+    echo "$output" | node -e '
+        const j = JSON.parse(require("fs").readFileSync(0,"utf8"));
+        if (!j.tools || !j.tools["context-mode"]) process.exit(1);
+        if (!j.tools_list || !Array.isArray(j.tools_list)) process.exit(1);
+        const ctx = j.tools["context-mode"];
+        if (ctx.saved !== "N/A") process.exit(1);
+    '
+}
+
+@test "gain --json with CTX_STATS_JSON present reports parsed tokens" {
+    mock_rtk
+    export CTX_STATS_JSON='{"total_size_kb": 400, "entry_count": 42}'
+    run bash "$SCRIPT" --json
+    [ "$status" -eq 0 ]
+    # 400 KB → 400*1024/4 = 102400 tokens → 102.4K
+    echo "$output" | node -e '
+        const j = JSON.parse(require("fs").readFileSync(0,"utf8"));
+        const ctx = j.tools["context-mode"];
+        if (!ctx || ctx.saved === "N/A") { console.error("ctx N/A unexpected", ctx); process.exit(1); }
+        if (ctx.saved_tokens <= 0) process.exit(1);
+        if (!ctx.note.includes("entries")) process.exit(1);
+    '
+    unset CTX_STATS_JSON
+}
+
+@test "gain --json includes tools and total fields" {
+    mock_rtk
+    unset CTX_STATS_JSON
+    run bash "$SCRIPT" --json
+    [ "$status" -eq 0 ]
+    echo "$output" | node -e '
+        const j = JSON.parse(require("fs").readFileSync(0,"utf8"));
+        if (!j.tools) process.exit(1);
+        if (!j.total || typeof j.total.saved === "undefined") process.exit(1);
+        if (!j.providers || !Array.isArray(j.providers)) process.exit(1);
+    '
+}

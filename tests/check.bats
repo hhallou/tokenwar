@@ -65,15 +65,67 @@ EOF
 {"plugins":{
   "context-mode@context-mode":[{"version":"1.0.107"}],
   "claude-mem@thedotmack":[{"version":"12.1.4"}],
-  "caveman@caveman":[{"version":"abc"}]
+  "caveman@caveman":[{"version":"abc"}],
+  "ponytail@ponytail":[{"version":"4.5.0"}]
 }}
 EOF
-    # Provide rtk command so R4 doesn't fail
+    # Provide rtk + pxpipe commands so R4 doesn't fail (R4 checks all 6 tools)
     export PATH="$HOME/bin:$PATH"
     mkdir -p "$HOME/bin"
     echo '#!/usr/bin/env bash' > "$HOME/bin/rtk"
     chmod +x "$HOME/bin/rtk"
+    echo '#!/usr/bin/env bash' > "$HOME/bin/pxpipe"
+    chmod +x "$HOME/bin/pxpipe"
 
     run bash "$SCRIPT"
     [[ "$output" == *"COMPLEMENTARY"* ]]
+}
+
+@test "R4 includes ponytail — missing ponytail triggers WARN" {
+    cat > "$HOME/.claude/settings.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"/x/rtk-rewrite.sh"}]}]}}
+EOF
+    mkdir -p "$HOME/.claude/plugins" "$HOME/.claude-mem"
+    cat > "$HOME/.claude/plugins/installed_plugins.json" <<'EOF'
+{"plugins":{
+  "context-mode@context-mode":[{"version":"1.0.107"}],
+  "claude-mem@thedotmack":[{"version":"12.1.4"}],
+  "caveman@caveman":[{"version":"abc"}]
+}}
+EOF
+    export PATH="$HOME/bin:$PATH"
+    mkdir -p "$HOME/bin"
+    echo '#!/usr/bin/env bash' > "$HOME/bin/rtk"
+    chmod +x "$HOME/bin/rtk"
+    echo '#!/usr/bin/env bash' > "$HOME/bin/pxpipe"
+    chmod +x "$HOME/bin/pxpipe"
+
+    run bash "$SCRIPT"
+    [[ "$output" == *"R4 version drift"*WARN* ]]
+    [[ "$output" == *"ponytail@ponytail"* ]]
+}
+
+@test "R4 JSON mode reports ponytail missing with ok false" {
+    cat > "$HOME/.claude/settings.json" <<'EOF'
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"/x/rtk-rewrite.sh"}]}]}}
+EOF
+    mkdir -p "$HOME/.claude/plugins" "$HOME/.claude-mem"
+    cat > "$HOME/.claude/plugins/installed_plugins.json" <<'EOF'
+{"plugins":{
+  "context-mode@context-mode":[{"version":"1.0.107"}],
+  "claude-mem@thedotmack":[{"version":"12.1.4"}],
+  "caveman@caveman":[{"version":"abc"}]
+}}
+EOF
+    export PATH="$HOME/bin:$PATH"
+    mkdir -p "$HOME/bin"
+    echo '#!/usr/bin/env bash' > "$HOME/bin/rtk"
+    chmod +x "$HOME/bin/rtk"
+    echo '#!/usr/bin/env bash' > "$HOME/bin/pxpipe"
+    chmod +x "$HOME/bin/pxpipe"
+
+    run bash "$SCRIPT" --json
+    echo "$output" | grep -q "ponytail@ponytail"
+    echo "$output" | grep -q '"ok": false'
+    echo "$output" | grep -q '"result": "WARN"'
 }

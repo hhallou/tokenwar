@@ -96,3 +96,37 @@ write_settings_local() { printf '%s\n' "$1" > "$CLAUDE_CONFIG_DIR/settings.local
     [[ "$output" == *"context-mode"*"OK"* ]]
     [[ "$output" != *"context-mode"*"installed-disabled"* ]]
 }
+
+@test "fallback: disabled in settings.local.json overrides enabled in settings.json (false explicit wins)" {
+    # The fallback merges settings.json + settings.local.json by spreading
+    # local over global: local's explicit false must override global's true.
+    write_installed       '{"plugins":{"context-mode@context-mode":[{"version":"1.0.107"}]}}'
+    write_settings        '{"enabledPlugins":{"context-mode@context-mode":true}}'
+    write_settings_local  '{"enabledPlugins":{"context-mode@context-mode":false}}'
+    run bash "$SCRIPT"
+    [[ "$output" == *"context-mode"*"installed-disabled"* ]]
+    # Ensure the context-mode line itself is not OK (other tools are OK, so avoid glob over whole output).
+    ! echo "$output" | grep "context-mode" | grep -q " OK"
+}
+
+@test "fallback: ponytail merged from settings.local.json with false explicit stays disabled" {
+    write_installed       '{"plugins":{"ponytail@ponytail":[{"version":"4.5.0"}]}}'
+    write_settings        '{"enabledPlugins":{"ponytail@ponytail":true}}'
+    write_settings_local  '{"enabledPlugins":{"ponytail@ponytail":false}}'
+    run bash "$SCRIPT"
+    [[ "$output" == *"ponytail"*"installed-disabled"* ]]
+}
+
+@test "fallback: ponytail disabled only in settings.json with no local stays disabled, enabled only in local is OK" {
+    write_installed '{"plugins":{"ponytail@ponytail":[{"version":"4.5.0"}]}}'
+    write_settings  '{"enabledPlugins":{"ponytail@ponytail":false}}'
+    # no local file → still disabled
+    rm -f "$CLAUDE_CONFIG_DIR/settings.local.json"
+    run bash "$SCRIPT"
+    [[ "$output" == *"ponytail"*"installed-disabled"* ]]
+    # now enable only in local → OK
+    write_settings        '{"enabledPlugins":{"ponytail@ponytail":false}}'
+    write_settings_local  '{"enabledPlugins":{"ponytail@ponytail":true}}'
+    run bash "$SCRIPT"
+    [[ "$output" == *"ponytail"*"OK"* ]]
+}

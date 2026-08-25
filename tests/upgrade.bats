@@ -27,7 +27,8 @@ if [[ "\$1 \$2 \$3" == "plugin list --json" ]]; then
 cat <<'JSON'
 [{"id":"context-mode@context-mode","scope":"user","enabled":true},
  {"id":"claude-mem@thedotmack","scope":"local","enabled":true},
- {"id":"caveman@caveman","scope":"user","enabled":true}]
+ {"id":"caveman@caveman","scope":"user","enabled":true},
+ {"id":"ponytail@ponytail","scope":"user","enabled":true}]
 JSON
 fi
 exit 0
@@ -78,8 +79,18 @@ EOF
     [[ "$output" == *"context-mode"* ]]
     [[ "$output" == *"claude-mem"* ]]
     [[ "$output" == *"caveman"* ]]
+    [[ "$output" == *"ponytail"* ]]
     [[ "$output" == *"rtk"* ]]
     [[ "$output" == *"pxpipe"* ]]
+}
+
+@test "--all includes ponytail from the mocked plugin list" {
+    mock_claude_scoped
+    write_cache <<'EOF'
+{"tools":{"ponytail":{"state":"update-available"},"context-mode":{"state":"up-to-date"},"claude-mem":{"state":"up-to-date"},"caveman":{"state":"up-to-date"},"rtk":{"state":"up-to-date"}}}
+EOF
+    run bash "$SCRIPT" --yes </dev/null
+    grep -q "plugin update ponytail@ponytail --scope user" "$CLAUDE_LOG"
 }
 
 @test "plugin update passes each plugin's own --scope (local vs user)" {
