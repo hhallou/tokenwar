@@ -228,32 +228,92 @@ if $json_mode; then
         fi
     done
 
-    # Gather monthly data (RTK + providers) if any
+    # Gather monthly data (RTK + providers) if any — try --json first, fallback to header-aware table parse
     rtk_monthly_raw=""
+    rtk_monthly_json_raw=""
     if command -v "$RTK_BIN" >/dev/null 2>&1; then
-        rtk_monthly_raw="$("$RTK_BIN" gain --monthly 2>/dev/null || true)"
+        _rtk_try="$("$RTK_BIN" gain --monthly --json 2>/dev/null || true)"
+        if [[ -n "$_rtk_try" ]] && printf '%s' "$_rtk_try" | grep -qE '^\s*[\{\[]' && printf '%s' "$_rtk_try" | node --input-type=module -e 'import {readFileSync} from "node:fs"; JSON.parse(readFileSync(0,"utf8"));' 2>/dev/null; then
+            rtk_monthly_json_raw="$_rtk_try"
+        else
+            _rtk_try2="$("$RTK_BIN" gain --json --monthly 2>/dev/null || true)"
+            if [[ -n "$_rtk_try2" ]] && printf '%s' "$_rtk_try2" | grep -qE '^\s*[\{\[]' && printf '%s' "$_rtk_try2" | node --input-type=module -e 'import {readFileSync} from "node:fs"; JSON.parse(readFileSync(0,"utf8"));' 2>/dev/null; then
+                rtk_monthly_json_raw="$_rtk_try2"
+            fi
+        fi
+        if [[ -z "$rtk_monthly_json_raw" ]]; then
+            rtk_monthly_raw="$("$RTK_BIN" gain --monthly 2>/dev/null || true)"
+        fi
     fi
     rtk_has_monthly=false
-    if [[ -n "$rtk_monthly_raw" ]] && grep -qE "$MONTH_ROW_RE" <<<"$rtk_monthly_raw"; then
+    if [[ -n "$rtk_monthly_json_raw" ]]; then
+        rtk_has_monthly=true
+    elif [[ -n "$rtk_monthly_raw" ]] && grep -qE "$MONTH_ROW_RE" <<<"$rtk_monthly_raw"; then
         rtk_has_monthly=true
     fi
     # Build monthly JSON via node (parse same way as text mode)
     monthly_json="{}"
     if $rtk_has_monthly; then
-        # Use node to parse monthly rows into JSON array
-        rtk_monthly_json=$(RTK_MONTHLY="$rtk_monthly_raw" CLAUDE_IN="$CLAUDE_INPUT_USD_PER_MTOK" node --input-type=module -e '
-            const strip = s => s.replace(/\x1b\[[0-9;]*m/g, "");
-            const RE = /^(\d{4}-\d{2})\s+\S+\s+\S+\s+\S+\s+(\S+)/;
-            const toNum = h => { const m = String(h).trim().match(/^([\d.]+)\s*([KMGB]?)/i); if (!m) return 0; const u = (m[2]||"").toUpperCase(); return Math.round(parseFloat(m[1]) * ({K:1e3,M:1e6,G:1e9,B:1e9}[u]||1)); };
-            const CL = parseFloat(process.env.CLAUDE_IN);
-            const rows = [];
-            for (const ln of strip(process.env.RTK_MONTHLY||"").split("\n")) {
-                const m = ln.match(RE); if (!m) continue;
-                const tok = toNum(m[2]); if (!tok) continue;
-                rows.push({ month: m[1], saved: m[2], saved_tokens: tok, dollars: tok/1e6*CL });
-            }
-            console.log(JSON.stringify(rows));
-        ' 2>/dev/null || echo "[]")
+        if [[ -n "$rtk_monthly_json_raw" ]]; then
+            rtk_monthly_json=$(RTK_JSON="$rtk_monthly_json_raw" CLAUDE_IN="$CLAUDE_INPUT_USD_PER_MTOK" node --input-type=module -e '
+                const CL = parseFloat(process.env.CLAUDE_IN);
+                const toNum = h => { const m = String(h).trim().match(/^([\d.]+)\s*([KMGB]?)/i); if (!m) return 0; const u = (m[2]||"").toUpperCase(); return Math.round(parseFloat(m[1]) * ({K:1e3,M:1e6,G:1e9,B:1e9}[u]||1)); };
+                let j; try { j = JSON.parse(process.env.RTK_JSON); } catch { console.log("[]"); process.exit(0); }
+                let arr = [];
+                if (Array.isArray(j)) arr = j;
+                else if (j && typeof j === "object") arr = j.monthly || j.months || j.data || j.rows || j.results || [];
+                if (!Array.isArray(arr)) arr = [];
+                const rows = [];
+                for (const e of arr) {
+                    if (!e || typeof e !== "object") continue;
+                    const month = e.month || e.Month || e.period || e.date || e.ym || "";
+                    if (!/^\d{4}-\d{2}$/.test(String(month))) continue;
+                    let tok = e.saved_tokens ?? e.savedTokens ?? e.tokens_saved ?? e.tokensSaved ?? e.tokens ?? null;
+                    let savedStr = e.saved ?? e.Saved ?? e.saved_human ?? null;
+                    if (tok == null && savedStr != null) tok = toNum(String(savedStr));
+                    else if (typeof tok === "string") tok = toNum(tok);
+                    else tok = Math.round(Number(tok) || 0);
+                    if (!tok) continue;
+                    const human = savedStr != null ? String(savedStr) : (tok>=1e6 ? (tok/1e6).toFixed(1)+"M" : tok>=1e3 ? (tok/1e3).toFixed(1)+"K" : String(tok));
+                    rows.push({ month: String(month), saved: human, saved_tokens: tok, dollars: tok/1e6*CL });
+                }
+                console.log(JSON.stringify(rows));
+            ' 2>/dev/null || echo "[]")
+        else
+            rtk_monthly_json=$(RTK_MONTHLY="$rtk_monthly_raw" CLAUDE_IN="$CLAUDE_INPUT_USD_PER_MTOK" node --input-type=module -e '
+                const strip = s => s.replace(/\x1b\[[0-9;]*m/g, "");
+                const toNum = h => { const m = String(h).trim().match(/^([\d.]+)\s*([KMGB]?)/i); if (!m) return 0; const u = (m[2]||"").toUpperCase(); return Math.round(parseFloat(m[1]) * ({K:1e3,M:1e6,G:1e9,B:1e9}[u]||1)); };
+                const CL = parseFloat(process.env.CLAUDE_IN);
+                const lines = strip(process.env.RTK_MONTHLY||"").split("\n");
+                let savedIdx = -1; let monthIdx = 0; let headerPos = -1;
+                for (let i=0;i<lines.length;i++) {
+                    const ln = lines[i];
+                    if (/Month/i.test(ln) && /Saved/i.test(ln)) {
+                        const hdr = ln.trim().split(/\s+/);
+                        savedIdx = hdr.findIndex(t => t.toLowerCase() === "saved");
+                        if (savedIdx === -1) savedIdx = hdr.findIndex(t => t.toLowerCase().includes("saved"));
+                        monthIdx = hdr.findIndex(t => t.toLowerCase() === "month");
+                        if (monthIdx === -1) monthIdx = 0;
+                        headerPos = i;
+                        break;
+                    }
+                }
+                if (savedIdx === -1) savedIdx = 4;
+                const rows = [];
+                for (let i=headerPos+1;i<lines.length;i++) {
+                    const ln = lines[i];
+                    if (!/^\s*\d{4}-\d{2}\b/.test(ln)) continue;
+                    const parts = ln.trim().split(/\s+/);
+                    if (parts.length <= Math.max(savedIdx, monthIdx)) continue;
+                    const month = parts[monthIdx];
+                    if (!/^\d{4}-\d{2}$/.test(month)) continue;
+                    const savedStr = parts[savedIdx];
+                    const tok = toNum(savedStr); if (!tok) continue;
+                    rows.push({ month, saved: savedStr, saved_tokens: tok, dollars: tok/1e6*CL });
+                }
+                console.log(JSON.stringify(rows));
+            ' 2>/dev/null || echo "[]")
+        fi
         monthly_json=$(echo "$rtk_monthly_json" | node --input-type=module -e '
             import { readFileSync } from "node:fs";
             const rtk = JSON.parse(process.argv[1] || "[]");
@@ -381,13 +441,27 @@ done
 
 # ── Monthly value section ──────────────────────────────────────────
 
-# Part 1: RTK monthly (Claude Code tool savings)
+# Part 1: RTK monthly (Claude Code tool savings) — try --json first, fallback to header-aware table parse
 rtk_monthly_raw=""
+rtk_monthly_json_raw=""
 if command -v "$RTK_BIN" >/dev/null 2>&1; then
-    rtk_monthly_raw="$("$RTK_BIN" gain --monthly 2>/dev/null || true)"
+    _rtk_try="$("$RTK_BIN" gain --monthly --json 2>/dev/null || true)"
+    if [[ -n "$_rtk_try" ]] && printf '%s' "$_rtk_try" | grep -qE '^\s*[\{\[]' && printf '%s' "$_rtk_try" | node --input-type=module -e 'import {readFileSync} from "node:fs"; JSON.parse(readFileSync(0,"utf8"));' 2>/dev/null; then
+        rtk_monthly_json_raw="$_rtk_try"
+    else
+        _rtk_try2="$("$RTK_BIN" gain --json --monthly 2>/dev/null || true)"
+        if [[ -n "$_rtk_try2" ]] && printf '%s' "$_rtk_try2" | grep -qE '^\s*[\{\[]' && printf '%s' "$_rtk_try2" | node --input-type=module -e 'import {readFileSync} from "node:fs"; JSON.parse(readFileSync(0,"utf8"));' 2>/dev/null; then
+            rtk_monthly_json_raw="$_rtk_try2"
+        fi
+    fi
+    if [[ -z "$rtk_monthly_json_raw" ]]; then
+        rtk_monthly_raw="$("$RTK_BIN" gain --monthly 2>/dev/null || true)"
+    fi
 fi
 rtk_has_monthly=false
-if [[ -n "$rtk_monthly_raw" ]] && grep -qE "$MONTH_ROW_RE" <<<"$rtk_monthly_raw"; then
+if [[ -n "$rtk_monthly_json_raw" ]]; then
+    rtk_has_monthly=true
+elif [[ -n "$rtk_monthly_raw" ]] && grep -qE "$MONTH_ROW_RE" <<<"$rtk_monthly_raw"; then
     rtk_has_monthly=true
 fi
 
@@ -417,27 +491,78 @@ if $has_any_monthly; then
             "$CLAUDE_LABEL" "$CLAUDE_INPUT_USD_PER_MTOK"
         printf "  %-9s  %-10s  %s\n" "month" "saved" "claude \$"
         echo   "  ─────────────────────────────────────────────────────────────"
-        RTK_MONTHLY="$rtk_monthly_raw" \
-        CLAUDE_IN="$CLAUDE_INPUT_USD_PER_MTOK" \
-        MONTH_RE="$MONTH_ROW_RE" \
-        node --input-type=module -e '
-            const strip = s => s.replace(/\x1b\[[0-9;]*m/g, "");
-            // Columns: Month Cmds Input Output Saved Save% Time — capture Month + Saved (5th).
-            const RE = /^(\d{4}-\d{2})\s+\S+\s+\S+\s+\S+\s+(\S+)/;
-            const toNum = h => { const m = String(h).trim().match(/^([\d.]+)\s*([KMGB]?)/i); if (!m) return 0; const u = (m[2]||"").toUpperCase(); return Math.round(parseFloat(m[1]) * ({K:1e3,M:1e6,G:1e9,B:1e9}[u]||1)); };
-            const human = t => t>=1e6 ? (t/1e6).toFixed(1)+"M" : t>=1e3 ? (t/1e3).toFixed(1)+"K" : String(t);
-            const CL = parseFloat(process.env.CLAUDE_IN);
-            let tT=0, tCl=0;
-            for (const ln of strip(process.env.RTK_MONTHLY||"").split("\n")) {
-                const m = ln.match(RE); if (!m) continue;
-                const tok = toNum(m[2]); if (!tok) continue;
-                const cl = tok/1e6*CL;
-                tT+=tok; tCl+=cl;
-                console.log("  " + m[1].padEnd(9) + "  " + human(tok).padEnd(10) + "  $" + cl.toFixed(2));
-            }
-            console.log("  ─────────────────────────────────────────────────────────────");
-            console.log("  " + "TOTAL".padEnd(9) + "  " + human(tT).padEnd(10) + "  $" + tCl.toFixed(2));
-        ' || echo "  (RTK monthly parse failed)"
+        if [[ -n "$rtk_monthly_json_raw" ]]; then
+            RTK_JSON="$rtk_monthly_json_raw" \
+            CLAUDE_IN="$CLAUDE_INPUT_USD_PER_MTOK" \
+            node --input-type=module -e '
+                const CL = parseFloat(process.env.CLAUDE_IN);
+                const toNum = h => { const m = String(h).trim().match(/^([\d.]+)\s*([KMGB]?)/i); if (!m) return 0; const u = (m[2]||"").toUpperCase(); return Math.round(parseFloat(m[1]) * ({K:1e3,M:1e6,G:1e9,B:1e9}[u]||1)); };
+                const human = t => t>=1e6 ? (t/1e6).toFixed(1)+"M" : t>=1e3 ? (t/1e3).toFixed(1)+"K" : String(t);
+                let j; try { j = JSON.parse(process.env.RTK_JSON); } catch { console.log("  (RTK monthly JSON parse failed)"); process.exit(0); }
+                let arr = [];
+                if (Array.isArray(j)) arr = j;
+                else if (j && typeof j === "object") arr = j.monthly || j.months || j.data || j.rows || j.results || [];
+                if (!Array.isArray(arr)) arr = [];
+                let tT=0, tCl=0;
+                for (const e of arr) {
+                    if (!e || typeof e !== "object") continue;
+                    const month = e.month || e.Month || e.period || e.date || e.ym || "";
+                    if (!/^\d{4}-\d{2}$/.test(String(month))) continue;
+                    let tok = e.saved_tokens ?? e.savedTokens ?? e.tokens_saved ?? e.tokensSaved ?? e.tokens ?? null;
+                    let savedStr = e.saved ?? e.Saved ?? e.saved_human ?? null;
+                    if (tok == null && savedStr != null) tok = toNum(String(savedStr));
+                    else if (typeof tok === "string") tok = toNum(tok);
+                    else tok = Math.round(Number(tok) || 0);
+                    if (!tok) continue;
+                    const humanStr = savedStr != null ? String(savedStr) : human(tok);
+                    const cl = tok/1e6*CL;
+                    tT+=tok; tCl+=cl;
+                    console.log("  " + String(month).padEnd(9) + "  " + humanStr.padEnd(10) + "  $" + cl.toFixed(2));
+                }
+                console.log("  ─────────────────────────────────────────────────────────────");
+                console.log("  " + "TOTAL".padEnd(9) + "  " + human(tT).padEnd(10) + "  $" + tCl.toFixed(2));
+            ' || echo "  (RTK monthly parse failed)"
+        else
+            RTK_MONTHLY="$rtk_monthly_raw" \
+            CLAUDE_IN="$CLAUDE_INPUT_USD_PER_MTOK" \
+            node --input-type=module -e '
+                const strip = s => s.replace(/\x1b\[[0-9;]*m/g, "");
+                const toNum = h => { const m = String(h).trim().match(/^([\d.]+)\s*([KMGB]?)/i); if (!m) return 0; const u = (m[2]||"").toUpperCase(); return Math.round(parseFloat(m[1]) * ({K:1e3,M:1e6,G:1e9,B:1e9}[u]||1)); };
+                const human = t => t>=1e6 ? (t/1e6).toFixed(1)+"M" : t>=1e3 ? (t/1e3).toFixed(1)+"K" : String(t);
+                const CL = parseFloat(process.env.CLAUDE_IN);
+                const lines = strip(process.env.RTK_MONTHLY||"").split("\n");
+                let savedIdx = -1; let monthIdx = 0; let headerPos = -1;
+                for (let i=0;i<lines.length;i++) {
+                    const ln = lines[i];
+                    if (/Month/i.test(ln) && /Saved/i.test(ln)) {
+                        const hdr = ln.trim().split(/\s+/);
+                        savedIdx = hdr.findIndex(t => t.toLowerCase() === "saved");
+                        if (savedIdx === -1) savedIdx = hdr.findIndex(t => t.toLowerCase().includes("saved"));
+                        monthIdx = hdr.findIndex(t => t.toLowerCase() === "month");
+                        if (monthIdx === -1) monthIdx = 0;
+                        headerPos = i;
+                        break;
+                    }
+                }
+                if (savedIdx === -1) savedIdx = 4;
+                let tT=0, tCl=0;
+                for (let i=headerPos+1;i<lines.length;i++) {
+                    const ln = lines[i];
+                    if (!/^\s*\d{4}-\d{2}\b/.test(ln)) continue;
+                    const parts = ln.trim().split(/\s+/);
+                    if (parts.length <= Math.max(savedIdx, monthIdx)) continue;
+                    const month = parts[monthIdx];
+                    if (!/^\d{4}-\d{2}$/.test(month)) continue;
+                    const savedStr = parts[savedIdx];
+                    const tok = toNum(savedStr); if (!tok) continue;
+                    const cl = tok/1e6*CL;
+                    tT+=tok; tCl+=cl;
+                    console.log("  " + month.padEnd(9) + "  " + human(tok).padEnd(10) + "  $" + cl.toFixed(2));
+                }
+                console.log("  ─────────────────────────────────────────────────────────────");
+                console.log("  " + "TOTAL".padEnd(9) + "  " + human(tT).padEnd(10) + "  $" + tCl.toFixed(2));
+            ' || echo "  (RTK monthly parse failed)"
+        fi
         echo ""
     fi
 

@@ -148,3 +148,86 @@ EOF
     run bash "$SCRIPT"
     [[ "$output" != *"Monthly value"* ]]
 }
+
+mock_rtk_monthly_reordered() {
+    cat > "$MOCK_BIN/rtk" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == "gain" && "$2" == "--monthly" ]]; then
+cat <<RTKOUT
+M Monthly Breakdown (reordered columns)
+Month        Saved     Input     Output     Cmds    Save%     Time
+2026-03       18.4M     21.2M       2.8M     5915   86.7%     7.4s
+2026-04       23.9M     37.6M      13.7M    10022   63.5%    24.1s
+TOTAL        42.3M     58.8M      16.5M    15937   71.9%    18.0s
+RTKOUT
+elif [[ "$1" == "gain" ]]; then
+cat <<RTKOUT2
+RTK Token Savings
+Total commands:    15937
+Tokens saved:      42.3M (71.9%)
+RTKOUT2
+fi
+EOF
+    chmod +x "$MOCK_BIN/rtk"
+}
+
+@test "monthly parsing survives column reorder (header detection)" {
+    mock_rtk_monthly_reordered
+    run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    # Same dollar values as canonical layout — header-aware parser finds Saved at col 2
+    [[ "$output" == *"2026-03"*'$92.00'* ]]
+    [[ "$output" == *"2026-04"*'$119.50'* ]]
+    [[ "$output" == *'$211.50'* ]]
+}
+
+mock_rtk_monthly_json() {
+    cat > "$MOCK_BIN/rtk" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == "gain" && "$2" == "--monthly" && "$3" == "--json" ]] || [[ "$1" == "gain" && "$2" == "--json" && "$3" == "--monthly" ]]; then
+cat <<RTKJSON
+{"monthly": [{"month": "2026-03", "saved": "18.4M"}, {"month": "2026-04", "saved": "23.9M"}]}
+RTKJSON
+elif [[ "$1" == "gain" && "$2" == "--monthly" ]]; then
+cat <<RTKOUT
+Month         Cmds      Input     Output      Saved   Save%     Time
+2026-03       5915      21.2M       2.8M      99.9M   86.7%     7.4s
+RTKOUT
+elif [[ "$1" == "gain" ]]; then
+cat <<RTKOUT2
+RTK Token Savings
+Total commands:    15937
+Tokens saved:      42.3M (71.9%)
+RTKOUT2
+fi
+EOF
+    chmod +x "$MOCK_BIN/rtk"
+}
+
+@test "monthly parsing prefers RTK --json when available (ignores table)" {
+    mock_rtk_monthly_json
+    run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    # Must use JSON values (18.4M/23.9M), not the decoy table value 99.9M
+    [[ "$output" == *"2026-03"*'$92.00'* ]]
+    [[ "$output" == *"2026-04"*'$119.50'* ]]
+    [[ "$output" != *'$499.50'* ]]
+}
+
+@test "monthly JSON mode uses RTK --json and header-aware fallback" {
+    mock_rtk_monthly_json
+    run bash "$SCRIPT" --json
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -q '"month": "2026-03"'
+    echo "$output" | grep -q '"saved_tokens": 18400000'
+    # provider monthly empty — just ensure valid JSON
+    echo "$output" | node --input-type=module -e 'import {readFileSync} from "node:fs"; JSON.parse(readFileSync(0,"utf8"));' 2>/dev/null <<<"$output"
+}
+
+@test "monthly JSON mode with reordered table (no JSON flag) still parses via header" {
+    mock_rtk_monthly_reordered
+    run bash "$SCRIPT" --json
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -q '"month": "2026-03"'
+    echo "$output" | grep -q '"saved_tokens": 18400000'
+}
